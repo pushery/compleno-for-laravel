@@ -1,0 +1,124 @@
+{
+    "$schema": "https://getcomposer.org/schema.json",
+    "name": "pushery/compleno-for-laravel",
+    "description": "Consent-management client for Laravel: embed the Compleno loader and gate server-side on the visitor's consent, which you can require to carry a verified signature.",
+    "keywords": [
+        "laravel",
+        "consent",
+        "consent-management",
+        "cookie-consent",
+        "gdpr",
+        "google-consent-mode",
+        "privacy"
+    ],
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "PUSHERY",
+            "homepage": "https://www.pushery.com"
+        }
+    ],
+    "type": "library",
+    "homepage": "https://github.com/pushery/compleno-for-laravel",
+    "support": {
+        "issues": "https://github.com/pushery/compleno-for-laravel/issues",
+        "source": "https://github.com/pushery/compleno-for-laravel",
+        "security": "https://github.com/pushery/compleno-for-laravel/security/policy"
+    },
+    "require": {
+        "php": "^8.4",
+        "ext-hash": "*",
+        "ext-json": "*",
+        "ext-mbstring": "*",
+        "ext-openssl": "*",
+        "illuminate/console": "^11.0 || ^12.0 || ^13.0",
+        "illuminate/container": "^11.0 || ^12.0 || ^13.0",
+        "illuminate/contracts": "^11.0 || ^12.0 || ^13.0",
+        "illuminate/http": "^11.0 || ^12.0 || ^13.0",
+        "illuminate/log": "^11.0 || ^12.0 || ^13.0",
+        "illuminate/routing": "^11.0 || ^12.0 || ^13.0",
+        "illuminate/support": "^11.0 || ^12.0 || ^13.0",
+        "illuminate/translation": "^11.0 || ^12.0 || ^13.0",
+        "illuminate/view": "^11.0 || ^12.0 || ^13.0",
+        "nesbot/carbon": "^2.72 || ^3.0",
+        "symfony/console": "^7.0 || ^8.0",
+        "symfony/http-foundation": "^7.0 || ^8.0",
+        "symfony/http-kernel": "^7.0 || ^8.0"
+    },
+    "require-dev": {
+        "fakerphp/faker": "^1.24",
+        "larastan/larastan": "3.15.0",
+        "laravel/ai": "^1.7.0",
+        "laravel/boost": "^2.11.2",
+        "laravel/mcp": "^1.4.0",
+        "laravel/pao": "^1.1",
+        "laravel/pint": "^1.0",
+        "orchestra/testbench": "^9.0 || ^10.0 || ^11.0",
+        "orchestra/testbench-core": "^9.0 || ^10.0 || ^11.0",
+        "pestphp/pest": "^5.3.1",
+        "pestphp/pest-plugin-agent": "^5.0",
+        "pestphp/pest-plugin-browser": "^5.2",
+        "pestphp/pest-plugin-evals": "^5.1",
+        "pestphp/pest-plugin-laravel": "^5.0",
+        "pestphp/pest-plugin-phpstan": "5.3.1",
+        "pestphp/pest-plugin-type-coverage": "^5.1.2",
+        "phpstan/phpstan": "2.3.6",
+        "phpstan/phpstan-deprecation-rules": "^2.0.5",
+        "rector/rector": "2.8.5",
+        "spaze/phpstan-disallowed-calls": "4.15.1",
+        "symfony/yaml": "^7.4.17 || ^8.1.5"
+    },
+    "suggest": {
+        "illuminate/cookie": "Excludes the consent cookie from EncryptCookies; every Laravel application has it through laravel/framework."
+    },
+    "autoload": {
+        "psr-4": {
+            "Compleno\\": "src/"
+        },
+        "files": [
+            "src/helpers.php"
+        ]
+    },
+    "config": {
+        "sort-packages": true,
+        "process-timeout": 0,
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        },
+        "policy": {
+            "advisories": {
+                "ignore-severity": {
+                    "low": {
+                        "on-audit": false,
+                        "reason": "The resolution passes over it, and the audit names it: its fix can be younger than the cooldown."
+                    },
+                    "medium": {
+                        "on-audit": false,
+                        "reason": "The resolution passes over it, and the audit names it: its fix can be younger than the cooldown."
+                    }
+                }
+            },
+            "cooldown": {
+                "period": "7 days",
+                "ignore": {
+                    "pushery/*": "Packages of this vendor are taken on the day they are released.",
+                    "laravel/mcp": "The Laravel AI stack is followed release by release.",
+                    "laravel/ai": "The Laravel AI stack is followed release by release.",
+                    "laravel/boost": "The Laravel AI stack is followed release by release.",
+                    "laravel/roster": "laravel/boost requires releases of it that are younger than the cooldown.",
+                    "egulias/email-validator": "The security advisories of 2026-12-28 cover every release up to 4.0.5, and 4.0.7, which carries the fixes, stays inside the cooldown until 2027-01-04.",
+                    "livewire/livewire": "The security advisory of 2026-12-29 covers every release from 4.3.2 to 4.4.13, and 4.4.14, which carries the fix, stays inside the cooldown until 2027-01-05."
+                }
+            }
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Compleno\\ComplenoServiceProvider"
+            ]
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
