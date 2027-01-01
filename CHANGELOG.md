@@ -4,6 +4,14 @@ All notable changes to `pushery/compleno-for-laravel` are documented here. The f
 
 A release carries only the sections that have an entry, in this order: `### ⚠️ Breaking`, `### ✨ Added`, `### 🔧 Changed`, `### ⚡ Performance`, `### 🐛 Fixed`, `### 🔒 Security`, `### 🧹 Deprecated`, `### 🗑️ Removed` and `### 📚 Documentation`.
 
+## [0.2.0] - 2027-01-01
+
+### ✨ Added
+
+- `COMPLENO_SIGNATURE_KEY_ID` names the key in `COMPLENO_SIGNATURE_PUBLIC_KEY`. A token that names a key id is verified with the entry of that id only, and the public key from the environment was filed under `default` alone. So where the consent server gives its key an id, no signed cookie verified, and a consent stopped counting on the server as soon as the loader had upgraded its cookie. With the id set, the same key stands under `default` and under the id. The JSON answer of `/cmp/consent-key.pub` lists each key under its id. Without the variable nothing changes.
+
+  **Upgrade:** a published `config/compleno.php` keeps its own `public_keys` map, and one from 0.1.0 does not read the new variable. Add the id to the map there, with the key as its value.
+
 ## [0.1.0] - 2026-12-31
 
 ### ✨ Added
@@ -27,5 +35,6 @@ A release carries only the sections that have an entry, in this order: `### ⚠�
 - A Laravel Boost skill at `resources/boost/skills/compleno-for-laravel/SKILL.md`, so an application that uses Boost gets the integration steps where it works, with the `compleno:install` command and every publish tag.
 - Support for PHP 8.4 and later with `ext-openssl`, and for Laravel 11, 12 and 13. The package depends on the individual `illuminate/*` components it uses rather than on `laravel/framework`.
 
-[Unreleased]: https://github.com/pushery/compleno-for-laravel/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/pushery/compleno-for-laravel/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/pushery/compleno-for-laravel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pushery/compleno-for-laravel/releases/tag/v0.1.0

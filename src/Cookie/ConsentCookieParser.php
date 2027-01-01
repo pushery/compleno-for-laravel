@@ -114,11 +114,10 @@ final readonly class ConsentCookieParser
             return null;
         }
 
-        // A `kid` when the token carries one, `default` otherwise. The control plane runs a
-        // single signing key today and emits no `kid`, so `default` is the address a kid-less
-        // token resolves to — the same key slot `COMPLENO_SIGNATURE_PUBLIC_KEY` already fills.
-        // Resolving to null when that slot is empty keeps this fail-closed: an unresolvable key
-        // is "no consent", never "trust it anyway".
+        // A `kid` when the token carries one, `default` otherwise. The control plane names a
+        // `kid` once a key id is set there, and such a token is verified with the entry of that
+        // id only, never with `default`. Resolving to null when the entry is missing keeps this
+        // fail-closed: an unresolvable key is "no consent", never "trust it anyway".
         $publicKey = $this->publicKey($payload->kid ?? 'default');
 
         if ($publicKey === null) {
