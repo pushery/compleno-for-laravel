@@ -223,8 +223,9 @@ final class ComplenoServiceProvider extends ServiceProvider
         Log::warning(
             'compleno: signature.required is on but no usable public key is configured, so no '
             .'cookie can grant consent — every visitor is treated as having decided nothing. Set '
-            .'COMPLENO_SIGNATURE_PUBLIC_KEY to the P-384 public key the consent server publishes, or add '
-            .'entries to compleno.signature.public_keys.'
+            .'COMPLENO_SIGNATURE_PUBLIC_KEY to the P-384 public key the consent server publishes, and '
+            .'COMPLENO_SIGNATURE_KEY_ID to its key id where the server names one, or add entries to '
+            .'compleno.signature.public_keys.'
         );
     }
 

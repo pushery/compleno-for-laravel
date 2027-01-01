@@ -206,7 +206,12 @@ plain JSON cookie with a signed token once the consent-capture server has signed
 it, and the package reads a signed token only when its signature verifies. Set
 that server's P-384 public key, the line of base64 it publishes at
 `/cmp/consent-key.pub`, in `COMPLENO_SIGNATURE_PUBLIC_KEY` whichever mode you run
-in (further keys go in `compleno.signature.public_keys`, keyed by `kid`). Without it, consent reads as absent as soon as the cookie is upgraded.
+in. Without it, consent reads as absent as soon as the cookie is upgraded. Where the
+server names its key with a key id, set that id in `COMPLENO_SIGNATURE_KEY_ID` as
+well: a token that names an id is verified with the entry of that id only, and the
+JSON answer of `/cmp/consent-key.pub` lists each key under its id. Further keys go
+in `compleno.signature.public_keys`, keyed by `kid`. A published `public_keys` map
+is the whole map, so where it doesn't read the variable, add the id there.
 
 **Verifying a signed cookie.** To trust only a verified signature, set
 `signature.required` to `true`. A missing, tampered, or unknown-key signature

@@ -70,7 +70,7 @@ The keys of the config file are:
 | `cookie.name` | The name the server reads the consent cookie under (`COMPLENO_COOKIE_NAME`, default `compleno_consent`, also when the variable is empty or holds only whitespace; whitespace around a name is ignored). The loader always writes `compleno_consent`, and this setting doesn't rename that cookie: change it only where something between the browser and the application renames the cookie, or the server reads no consent at all. |
 | `essential_categories` | Categories that are always granted (default `['essential']`). Keep the default: `essential` is the one category a Compleno property always grants, and the loader asks the visitor about every other, so one added here would be granted on the server to a visitor who refused it. |
 | `signature.required` | When true (`COMPLENO_SIGNATURE_REQUIRED`), an unsigned cookie no longer counts and only a verified signature does (fail-closed). |
-| `signature.public_keys` | P-384 public keys by `kid`, each the base64 of the key in its SPKI DER form, which is what the consent-capture server publishes at `/cmp/consent-key.pub`; `COMPLENO_SIGNATURE_PUBLIC_KEY` sets the `default` one. Server-side gating needs at least the consent-capture server's key, because a signed cookie is read only when it verifies. |
+| `signature.public_keys` | P-384 public keys by `kid`, each the base64 of the key in its SPKI DER form, which is what the consent-capture server publishes at `/cmp/consent-key.pub`; `COMPLENO_SIGNATURE_PUBLIC_KEY` sets the `default` one, and `COMPLENO_SIGNATURE_KEY_ID` files the same key under its key id too. Server-side gating needs at least the consent-capture server's key, because a signed cookie is read only when it verifies. |
 | `gate.redirect_to` | Where the `consent` middleware redirects in redirect mode: a path such as `/consent` or an absolute URL, not a route name (`COMPLENO_GATE_REDIRECT_TO`). Whitespace around it is ignored, and a value that is empty or only whitespace turns redirect mode off, so the middleware answers 403. A request for that page itself gets the 403. Any other form, such as a route name, makes every request to a route in redirect mode throw an exception, with or without consent, so it shows on the first try. |
 
 ## Usage
@@ -399,10 +399,21 @@ The server publishes it at `/cmp/consent-key.pub`, as one line of base64:
 
 ```dotenv
 COMPLENO_SIGNATURE_PUBLIC_KEY=<the line from /cmp/consent-key.pub>
+COMPLENO_SIGNATURE_KEY_ID=<the key id, where the server names one>
 ```
 
-Without it, a visitor's consent drops out of the server's view as soon as the
+Without the key, a visitor's consent drops out of the server's view as soon as the
 loader upgrades the cookie.
+
+The server can give its key an id, and the token it signs then names that id as its
+`kid`. Such a token is verified with the entry of that id only, never with
+`default`, so set `COMPLENO_SIGNATURE_KEY_ID` to the id: the key then stands under
+`default` and under the id. The id is the name the JSON answer of
+`/cmp/consent-key.pub` lists the key under (see the end of “Rotating keys” below).
+Without it, a token that names an id finds no key, and the consent it holds doesn't
+count on the server. A `public_keys` map in a published config file still counts
+alone, so where yours doesn't read this variable, add the id to the map as an entry
+of its own, with the key as its value.
 
 `signature.required` decides whether an unsigned cookie counts as well. It's off
 by default, so the plain JSON cookie is read until the signed token replaces it.
@@ -422,11 +433,12 @@ each has its own verification path:
 
 | Cookie value | Signature covers | Key |
 | --- | --- | --- |
-| `v1.<payload>.<signature>` | the raw JSON payload | `default`, or the payload's `kid` |
+| `v1.<payload>.<signature>` | the raw JSON payload | the payload's `kid`, or `default` without one |
 | `<payload>.<signature>` | the base64url payload **segment** | the payload's `kid` (required) |
 
-The first is what the consent-capture server issues today. Its key belongs in
-`default`, which is the slot `COMPLENO_SIGNATURE_PUBLIC_KEY` fills.
+The first is what the consent-capture server issues today. Its key goes into
+`COMPLENO_SIGNATURE_PUBLIC_KEY`, which fills `default`, and where the server names
+a key id, `COMPLENO_SIGNATURE_KEY_ID` files the key under that id too.
 
 #### Rotating keys
 
@@ -447,12 +459,12 @@ had already decided back to undecided.
 A published `public_keys` map is the whole map: a key you take out of it stays
 out, `default` included, even while `COMPLENO_SIGNATURE_PUBLIC_KEY` is still set.
 Without a `public_keys` entry in your published file, the package default
-applies, and it reads that variable.
+applies, and it reads that variable and `COMPLENO_SIGNATURE_KEY_ID`.
 
 Both signed shapes take part: this package's own `<payload>.<signature>` form
-requires a `kid`, and the control plane's `v1.…` token carries one when a rollover
-is configured there — without one it resolves to `default`, which is the same key
-slot `COMPLENO_SIGNATURE_PUBLIC_KEY` already fills.
+requires a `kid`, and the control plane's `v1.…` token carries one once a key id
+is set there, with a single key as during a rollover. Without one it resolves to
+`default`.
 
 The consent-capture server publishes the keys it currently considers valid. Ask
 its key endpoint for JSON and you get the whole map, including the outgoing key
@@ -463,8 +475,10 @@ curl -H 'Accept: application/json' https://<consent-capture-host>/cmp/consent-ke
 # {"2026-02":"<base64>","2026-08":"<base64>"}
 ```
 
-Without the header the same endpoint answers with the bare active key, which is
-all a single-key deployment needs.
+Without the header the same endpoint answers with the bare active key and without
+its id. That is all you need where the server gives its key no id. Where it gives
+one, take the id from the JSON answer: it's the name of the entry that holds the
+same key as the plain answer.
 
 A token whose version prefix is not `v1` is rejected: the prefix is a contract
 marker, and a payload signed under rules this package does not know is not one it

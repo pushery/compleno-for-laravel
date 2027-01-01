@@ -104,6 +104,14 @@ return [
     | SubjectPublicKeyInfo form, as the server publishes it at
     | /cmp/consent-key.pub.
     |
+    | COMPLENO_SIGNATURE_PUBLIC_KEY fills the entry "default", which verifies a
+    | token that names no key id. A token that names one is verified with the
+    | entry of that id only, so where the server names its key, set
+    | COMPLENO_SIGNATURE_KEY_ID to that id as well: the key then stands under
+    | "default" and under the id. The server's JSON answer at that address lists
+    | each key under its id. Whitespace around the id is ignored, and without a
+    | key the id adds nothing.
+    |
     | When "required" is true, a missing or invalid signature is treated as no
     | consent (fail-closed default-deny).
     |
@@ -127,9 +135,14 @@ return [
         // the default, and any other value stops the boot and config:cache with an error that
         // names the variable. See Compleno\Support\EnvSwitch.
         'required' => EnvSwitch::read(env('COMPLENO_SIGNATURE_REQUIRED'), false, 'COMPLENO_SIGNATURE_REQUIRED'),
-        'public_keys' => array_filter([
-            'default' => env('COMPLENO_SIGNATURE_PUBLIC_KEY'),
-        ]),
+        // One key from the environment, under `default` and under its key id where one is set.
+        'public_keys' => array_filter(array_fill_keys(
+            array_filter(
+                ['default', is_string($keyId = env('COMPLENO_SIGNATURE_KEY_ID')) ? trim($keyId) : ''],
+                static fn (string $id): bool => $id !== '',
+            ),
+            env('COMPLENO_SIGNATURE_PUBLIC_KEY'),
+        )),
     ],
 
     /*
