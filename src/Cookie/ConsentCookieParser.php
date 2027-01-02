@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Compleno\Cookie;
 
 use Compleno\Signature\SignatureVerifier;
+use Compleno\Support\ConsentAge;
 use Compleno\Support\ConsentCookieName;
+use Compleno\Support\CurrentSite;
+use Compleno\Support\Settings;
 use Compleno\Support\SignatureConfiguration;
-use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Http\Request;
 use JsonException;
 
@@ -31,13 +33,17 @@ use JsonException;
  * other's bytes fails every time, so the shape decides the message and never the
  * reverse.
  *
+ * A decision that names a site which is not the request's, or whose `ts` no longer counts today (see
+ * ConsentAge), is no decision of this visitor either. Neither is a control plane token that names
+ * no site.
+ *
  * Any failure resolves to null; the caller treats null as no consent.
  */
 final readonly class ConsentCookieParser
 {
     public function __construct(
-        private Config $config,
         private SignatureVerifier $verifier,
+        private CurrentSite $currentSite,
     ) {}
 
     public function parse(Request $request): ?ConsentPayload
@@ -50,14 +56,18 @@ final readonly class ConsentCookieParser
 
         $payload = $this->parseShape($raw);
 
-        // The tenant check runs here, once, for every shape. The signing key is platform-wide,
-        // so a token minted for another property carries a genuine signature and verifies — it
-        // answers a different question, and only the site comparison catches that.
+        // The tenant check and the age check run here, once, for every shape. The signing key is
+        // platform-wide, so a token minted for another property carries a genuine signature and
+        // verifies — it answers a different question, and only the site comparison catches that.
+        // A signature does not expire either: it says who recorded a decision, not that the
+        // decision still holds, so only the age check catches an old one.
         //
-        // Placing the check per arm would leave it correct in the arm being read and absent from
+        // Placing a check per arm would leave it correct in the arm being read and absent from
         // the next shape added. One choke point covers every shape, including the unsigned
-        // cookie; belongsToThisSite() states why that costs nothing.
-        return $payload instanceof ConsentPayload && $this->belongsToThisSite($payload)
+        // cookie; it compares only a cookie that names a site, so the others lose nothing by it.
+        return $payload instanceof ConsentPayload
+            && $this->belongsToThisSite($payload, $request)
+            && ConsentAge::counts($payload->ts, Settings::get('compleno.cookie.max_age_days'))
             ? $payload
             : null;
     }
@@ -110,7 +120,9 @@ final readonly class ConsentCookieParser
 
         $payload = ConsentPayload::fromArray($this->decodeJson($payloadJson));
 
-        if (! $payload instanceof ConsentPayload) {
+        // The control plane writes the site into every token it signs, so a `v1` token that names
+        // none is none of its.
+        if (! $payload instanceof ConsentPayload || $payload->siteId === null) {
             return null;
         }
 
@@ -160,9 +172,9 @@ final readonly class ConsentCookieParser
     }
 
     /**
-     * Does this token belong to the site this application is?
+     * Does this decision belong to the site of this request?
      *
-     * The signing key is PLATFORM-WIDE, not per property, so a token issued for someone else's
+     * The signing key is platform-wide, not per property, so a token issued for someone else's
      * site carries a genuine signature and verifies here perfectly. The cryptography is doing its
      * job; it answers a different question than the one that matters. Without this check a
      * visitor who accepted everything on any other Compleno site arrives carrying a cookie that
@@ -172,76 +184,31 @@ final readonly class ConsentCookieParser
      * a decision as given when it was never given for this site. The control plane guards its own
      * half of exactly this (`isConsistentBundle`: "site_id must match the requested site").
      *
-     * Called once, from parse(), for every shape. A shape that carries no `site_id` is handled
-     * by the first return below, so calling this from every arm refuses nothing that a narrower
-     * placement would have accepted.
-     *
-     * It fails open in two named cases and nowhere else:
-     *
-     *  - the token carries no `site_id`. This package's own `<payload>.<sig>` form does not emit
-     *    one, and neither does the plain-JSON cookie the loader writes first.
-     *  - no `site_id` is configured locally. Such an installation renders no embed at all
-     *    (fail-closed there), but it can still be handed a cookie; refusing here would turn a
-     *    missing setting into a silent consent outage rather than a visible one.
-     *
-     * A Site-ID the property carried before a rotation matches as well, once it is listed in
-     * `compleno.previous_site_ids`. A rotation asks no visitor again and leaves every signed cookie
-     * naming the old ID, and the control plane signs nothing under an ID it has rotated away, so
-     * a listed former ID names this property and no other.
+     * A cookie that names a site counts only where CurrentSite names the same one, by its current
+     * Site-ID or by one it carried before a rotation, so a request without a site counts no such
+     * cookie. A rotation asks no visitor again and leaves every signed cookie naming the old ID, and
+     * the control plane signs nothing under an ID it has rotated away, so a listed former ID names
+     * this property and no other. A cookie that names no site is not compared: the plain JSON the
+     * loader writes first and this package's own `<payload>.<sig>` form carry none.
      */
-    private function belongsToThisSite(ConsentPayload $payload): bool
+    private function belongsToThisSite(ConsentPayload $payload, Request $request): bool
     {
         if ($payload->siteId === null) {
             return true;
         }
 
-        $configured = $this->config->get('compleno.site_id');
-
-        if (! is_string($configured) || trim($configured) === '') {
-            return true;
-        }
-
-        // Trimmed on both sides for the same reason the embed trims: a trailing newline in a
-        // .env value is invisible in every editor and would refuse every token on that host.
+        // Trimmed like the Site-IDs it is compared with.
         $siteId = trim($payload->siteId);
 
         return array_any(
-            [trim($configured), ...$this->previousSiteIds()],
+            $this->currentSite->ids($request),
             static fn (string $known): bool => hash_equals($known, $siteId),
         );
     }
 
-    /**
-     * The Site-IDs listed in `compleno.previous_site_ids`: a comma-separated string as the
-     * environment gives it, or a list in a published config. Whitespace around each one is taken
-     * off, and an entry that is empty or no string names no site.
-     *
-     * @return list<string>
-     */
-    private function previousSiteIds(): array
-    {
-        $configured = $this->config->get('compleno.previous_site_ids');
-
-        $entries = match (true) {
-            is_string($configured) => explode(',', $configured),
-            is_array($configured) => $configured,
-            default => [],
-        };
-
-        $siteIds = [];
-
-        foreach ($entries as $entry) {
-            if (is_string($entry) && trim($entry) !== '') {
-                $siteIds[] = trim($entry);
-            }
-        }
-
-        return $siteIds;
-    }
-
     private function publicKey(string $kid): ?string
     {
-        $keys = $this->config->get('compleno.signature.public_keys');
+        $keys = Settings::get('compleno.signature.public_keys');
 
         if (! is_array($keys) || ! isset($keys[$kid]) || ! is_string($keys[$kid])) {
             return null;
@@ -277,11 +244,11 @@ final readonly class ConsentCookieParser
      */
     private function signatureRequired(): bool
     {
-        return SignatureConfiguration::required($this->config->get('compleno.signature.required'));
+        return SignatureConfiguration::required(Settings::get('compleno.signature.required'));
     }
 
     private function cookieName(): string
     {
-        return ConsentCookieName::read($this->config->get('compleno.cookie.name'));
+        return ConsentCookieName::read(Settings::get('compleno.cookie.name'));
     }
 }

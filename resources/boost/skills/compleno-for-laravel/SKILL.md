@@ -63,18 +63,42 @@ cookie signed before it still names the old ID: put the new ID in
 `COMPLENO_SITE_ID` and the old one in `COMPLENO_PREVIOUS_SITE_IDS`, or those
 visitors read as having no consent until they choose again.
 
-An application that serves several properties, one per shop or tenant, sets
-`compleno.site_id` for each request in a middleware at the front of the `web`
-group, before anything reads consent. A cookie that names another site grants
-nothing, and a Site-ID set after the first read changes the embed but not what
-`granted()` already answered for that request.
+An application that serves several properties, one per shop or tenant, names the
+site of each request instead, in the `boot()` method of a service provider:
 
-Leave `COMPLENO_LOADER_VERSION` unset: the embed then loads `loader.js`, which
-updates itself. Pin a build only where a policy requires Subresource Integrity:
+```php
+use Compleno\Facades\Compleno;
+use Illuminate\Http\Request;
+
+Compleno::resolveSiteUsing(fn (Request $request): ?string => match ($request->getHost()) {
+    'shop-a.example' => 'site-id-of-shop-a',
+    'shop-b.example' => 'site-id-of-shop-b',
+    default => null,
+});
+```
+
+The function answers on every route, in the `web` group or not. It is asked more than
+once in a request, so let it answer from memory or a cache. Where it returns `null`,
+`@compleno` renders nothing and no cookie that names a site counts. It may return a
+list with the current Site-ID first and the ones from before a rotation after it.
+While a function is set, `compleno.site_id` and `compleno.previous_site_ids` are not
+read. A request's consent is read once, so what the function depends on, such as the
+current tenant, has to be known before anything reads consent.
+
+Leave `COMPLENO_LOADER_VERSION` unset: the embed then loads
+`loader.js?site=<site id>`, which updates itself. At that address Compleno serves the
+loader together with the property's configuration, so a known tracker written into the
+HTML does not run before consent, even without a mark. A test that compares the tag's
+`src` literally has to expect the parameter.
+
+Pin a build only where a policy requires Subresource Integrity:
 `COMPLENO_LOADER_VERSION` takes the hash in the build's file name,
 `loader.<hash>.js`, and `COMPLENO_LOADER_INTEGRITY` its `sha384-…` hash, which the
 loader tag then carries with `crossorigin="anonymous"`. A pinned build never
-updates itself.
+updates itself. Beside a pinned version, every tracker written into the HTML has to
+be marked, otherwise it can run before consent: `type="text/plain"`,
+`data-compleno-category="statistics"` and the address in `data-compleno-src` instead
+of `src`.
 
 ### 3. Apply the package
 
@@ -94,14 +118,34 @@ the `<noscript>` message right after the opening `<body>` tag:
 
 `@compleno` emits the Consent Mode v2 defaults — every tracking signal `denied`, with
 `security_storage` `granted` because it carries no tracking and denying it breaks
-sessions — and Microsoft UET's `ad_storage` `denied`, and then the loader. With no Site-ID configured it renders nothing tracking-related rather
-than falling back to a permissive default. Pass a nonce under a strict CSP:
+sessions — and Microsoft UET's `ad_storage` `denied`, and then the loader. For a request without a Site-ID it renders nothing tracking-related
+rather than falling back to a permissive default. Pass a nonce under a strict CSP:
 `@compleno($cspNonce)` places it on both the stub and the loader script. A policy
-without nonces admits the inline stub by its `'sha256-…'` hash in `script-src`, which
-the package README names in its CSP section; without either, the stub is blocked and
-Google's tags run without the denied defaults. The policy
-needs the loader host, `https://cdn.compleno.com` by default, in `script-src` and
-`connect-src`, and the ingestion host in `connect-src`; without the second, every consent decision is silently blocked.
+without nonces admits the inline stub by its `'sha256-…'` hash in `script-src`;
+without either, the stub is blocked and Google's tags run without the denied defaults.
+
+Ask the package for the policy sources instead of copying hosts and the hash:
+
+```php
+use Compleno\Facades\Compleno;
+
+$sources = Compleno::contentSecurityPolicy();
+
+$scripts = implode(' ', ["'self'", ...$sources['script-src']]);
+$connections = implode(' ', ["'self'", ...$sources['connect-src']]);
+```
+
+It returns both directives with the stub's hash, and two empty lists without a
+Site-ID. Once `script-src` names a hash, a browser ignores `'unsafe-inline'`, so give
+the application's own inline scripts a nonce or a hash before you add it. The package
+sets no header. `COMPLENO_INGEST_URL` names the ingestion host,
+`https://ingest.compleno.com` by default. Where a service of the property has
+cookies that the application's own server deletes, `connect-src` also needs
+`'self'`. Written by hand, the policy needs the loader host,
+`https://cdn.compleno.com` by default, in `script-src` and `connect-src`, and the
+ingestion host in `connect-src`; without the latter, every consent decision is
+blocked and the page says nothing about it. The package README names the hash in
+its CSP section.
 
 `@complenoNoscript` emits the localized message for visitors without JavaScript. Keep
 it out of the `<head>`: text in a `<noscript>` there ends the head for a parser that
@@ -198,8 +242,16 @@ $this->withUnencryptedCookie('compleno_consent', json_encode([
 `withCookie()` encrypts the value, and the package keeps the cookie out of
 `EncryptCookies`, so it reads as no decision. The cookie stays on the test case for
 every later request, so assert the refusal first. With `COMPLENO_SIGNATURE_REQUIRED`
-on, turn it off for the test run, or no unsigned cookie counts. Don't mock the facade:
+on, turn it off for the test run, or no unsigned cookie counts. A payload that names a
+`site_id` counts only where the request has that Site-ID. Don't mock the facade:
 `Compleno::shouldReceive()` throws, because the class behind it is final.
+
+To keep verification on in a test, send
+`\Compleno\Testing\SignedConsent::token('your-site-id', ['statistics' => true])` through
+`withUnencryptedCookie()`, with the Site-ID the application has for the request. It signs
+the cookie with a key of the test process and adds the public half to
+`compleno.signature.public_keys`, under `default` unless you pass a `keyId`. Pass
+`refused: false` for a saved selection with every category off, which is no refusal.
 
 **Configure the public key for server-side gating.** The loader replaces the
 plain JSON cookie with a signed token once the consent-capture server has signed
@@ -222,6 +274,13 @@ package parses: `true`/`1`/`on`/`yes` enable it, `false`/`0`/`off`/`no` disable
 it. An empty value reads as disabled while the key still sits in `.env` looking
 configured, and any other value stops the boot and `config:cache` with an error
 that names the variable.
+
+**An old decision counts as none.** The server reads a decision for
+`compleno.cookie.max_age_days` days (`COMPLENO_CONSENT_MAX_AGE_DAYS`, 180 by default).
+An older one, or one dated more than 24 hours ahead, is no consent, so a test cookie
+carries a current `ts`, such as `now()->getTimestampMs()`. Leave the setting at 180: the
+banner does not read it and asks again after 180 days at the latest, so a smaller value
+denies visitors whom nobody asks yet.
 
 ## Examples
 

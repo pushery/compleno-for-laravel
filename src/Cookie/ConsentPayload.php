@@ -7,17 +7,17 @@ namespace Compleno\Cookie;
 /**
  * The immutable, validated payload of the consent cookie. Mirrors exactly what
  * the loader writes — `{ material_hash, categories: {key: bool}, refused, ts }`
- * — plus an optional `site_id` on the tokens the control plane issues and a `kid`
+ * — plus the `site_id` of every token the control plane issues and a `kid`
  * naming the signing key. This package's own signed tokens always carry a `kid`;
  * the control plane's carry one only when its signing key has an id. `fromArray()`
  * rejects any wrong- or missing-typed field: a malformed payload is never
  * half-trusted, it is `null`.
  *
- * `siteId` is read but not enforced here. Whether a token belongs to this site is
- * a question about configuration, and this object knows nothing about config, so
- * ConsentCookieParser owns that comparison. It needs the value: the signing key is
- * platform-wide, so a token issued for another site carries a genuine signature,
- * and only the site id tells the two apart.
+ * `siteId` is read but not enforced here. Whether a token belongs to the site of a
+ * request is a question about that request, and this object knows nothing about
+ * requests, so ConsentCookieParser owns that comparison. It needs the value: the
+ * signing key is platform-wide, so a token issued for another site carries a
+ * genuine signature, and only the site id tells the two apart.
  */
 final readonly class ConsentPayload
 {

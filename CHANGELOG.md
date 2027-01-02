@@ -4,6 +4,40 @@ All notable changes to `pushery/compleno-for-laravel` are documented here. The f
 
 A release carries only the sections that have an entry, in this order: `### ⚠️ Breaking`, `### ✨ Added`, `### 🔧 Changed`, `### ⚡ Performance`, `### 🐛 Fixed`, `### 🔒 Security`, `### 🧹 Deprecated`, `### 🗑️ Removed` and `### 📚 Documentation`.
 
+## [0.3.0] - 2027-01-02
+
+### ✨ Added
+
+- **`Compleno::contentSecurityPolicy()` returns the sources a Content-Security-Policy needs for Compleno.** The `script-src` list holds the loader's host and the hash of the inline script `@compleno` writes, and the `connect-src` list the loader's host and the host that takes the consent decisions. The hash is computed from the script itself, so it follows every release, and both lists are empty without a Site-ID. The new `compleno.loader.ingest_url` (`COMPLENO_INGEST_URL`, default `https://ingest.compleno.com`) names the host for the decisions and serves only these sources.
+
+- **`Compleno::resolveSiteUsing()` names the site of each request.** An application that serves several properties, one per shop or tenant, passes a function that receives the request and returns its Site-ID, or a list with the current one first and the ones from before a rotation after it. It answers on every route, in the `web` group or not, for the embed and for the consent cookie alike, and while it is set `compleno.site_id` and `compleno.previous_site_ids` are not read.
+
+- **`Compleno\Testing\SignedConsent::token()` returns a signed consent cookie for a test.** With `compleno.signature.required` on, a test of an application had to build the token format itself or turn verification off. The method returns the cookie value in the form Compleno issues, signed with a key made for the test process, and adds the matching public key to `compleno.signature.public_keys`, under `default` or under the key id it is given. That key is none of Compleno's.
+
+### 🔧 Changed
+
+- **The package requires Laravel 12 or 13.** Laravel 11 has received no security fixes since March 12, 2026, and Composer refuses its releases by default, because an advisory affects each of them. Version 0.2.0 is the last one that installs on Laravel 11. The lowest versions are now 12.0 for `illuminate/console`, `illuminate/container`, `illuminate/contracts`, `illuminate/http`, `illuminate/log`, `illuminate/routing`, `illuminate/support`, `illuminate/translation` and `illuminate/view`, and 3.0 for `nesbot/carbon`, because only Laravel 11 admits Carbon 2.
+
+- **The loader tag asks for `loader.js?site=<site id>`.** At that address Compleno serves the loader together with the property's configuration, so a known tracker written into the HTML does not run before consent. A server that doesn't know the parameter serves the loader as before, and a pinned build keeps its address.
+
+  **Upgrade:** a test of the application that compares the tag's `src` literally needs the new value.
+
+- **An empty `COMPLENO_LOADER_BASE_URL` means the default address.** An empty value made the page ask its own host for `/loader.js`, where no loader lies, so no banner appeared and nothing said why. An empty or blank value now loads the loader from `https://cdn.compleno.com`, as an empty cookie name means the default name.
+
+  **Upgrade:** an application that serves the loader itself and left the value empty for that sets it to `/`.
+
+- **A decision older than 180 days counts as none on the server.** The server read a consent cookie of any age, although the banner asks again after 180 days at the latest: a browser lets the cookie expire by then, and nothing held a request that still sent it. An older decision now grants the essential categories only, and so does one dated more than 24 hours ahead. `compleno.cookie.max_age_days` (`COMPLENO_CONSENT_MAX_AGE_DAYS`) sets the days for the server, 180 unless named. It does not reach the banner, which asks again after 180 days at the latest.
+
+  **Upgrade:** a test that sends a consent cookie with a fixed old `ts` reads no decision from it and needs a current one, such as `now()->getTimestampMs()`.
+
+- **A consent cookie that names a site counts only for a request of that site.** The signing key is the same for every site, so the name is what tells them apart, and the server skipped the comparison where the application had no `COMPLENO_SITE_ID`. Such a cookie now counts only where the request has that Site-ID, by its current one or an earlier one. A `v1.` token without a `site_id` counts as none, because Compleno's server writes the site into every token it signs. A cookie that names no site counts as before.
+
+  **Upgrade:** an application that writes the loader tag itself, or leaves it to another front end, and never set `COMPLENO_SITE_ID` needs it now, or no cookie that names a site counts there. One that serves several sites and sets `compleno.site_id` in a middleware moves to `Compleno::resolveSiteUsing()`: a route that skips the middleware takes the configured Site-ID, and where none is configured it counts no cookie that names a site. In the application's own tests, a cookie that names a site needs that site configured, and a `v1.` token needs a `site_id`.
+
+### 🐛 Fixed
+
+- **The first request of a Laravel Octane process reads its own settings.** Where the application had already used the package in `boot()`, as with `Compleno::for()`, that request read the settings from the start of the process. A value set for the request, such as `signature.required`, `cookie.name` or `essential_categories`, had no effect there.
+
 ## [0.2.0] - 2027-01-01
 
 ### ✨ Added
@@ -35,6 +69,7 @@ A release carries only the sections that have an entry, in this order: `### ⚠�
 - A Laravel Boost skill at `resources/boost/skills/compleno-for-laravel/SKILL.md`, so an application that uses Boost gets the integration steps where it works, with the `compleno:install` command and every publish tag.
 - Support for PHP 8.4 and later with `ext-openssl`, and for Laravel 11, 12 and 13. The package depends on the individual `illuminate/*` components it uses rather than on `laravel/framework`.
 
-[Unreleased]: https://github.com/pushery/compleno-for-laravel/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/pushery/compleno-for-laravel/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/pushery/compleno-for-laravel/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/pushery/compleno-for-laravel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/pushery/compleno-for-laravel/releases/tag/v0.1.0
