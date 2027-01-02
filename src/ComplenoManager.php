@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Compleno;
 
+use Closure;
 use Compleno\Cookie\ConsentCookieParser;
 use Compleno\Cookie\ConsentPayload;
+use Compleno\Loader\LoaderEmbed;
+use Compleno\Support\CurrentSite;
+use Compleno\Support\Settings;
 use Illuminate\Container\Container;
-use Illuminate\Contracts\Config\Repository as Config;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
 use WeakMap;
@@ -24,9 +27,30 @@ final class ComplenoManager
 
     public function __construct(
         private readonly ConsentCookieParser $parser,
-        private readonly Config $config,
+        private readonly LoaderEmbed $embed,
+        private readonly CurrentSite $currentSite,
     ) {
         $this->cache = new WeakMap;
+    }
+
+    /**
+     * Name the site of each request, in an application that serves several Compleno properties. Call
+     * it once, in the `boot()` method of a service provider.
+     *
+     * The function receives the request and returns its Site-ID, or a list with the current one first
+     * and the ones it carried before a rotation after it. `null`, an empty answer or one that is no
+     * UTF-8 means the request has no site: the embed renders nothing there, and no cookie that names
+     * a site counts. While a function is set, `compleno.site_id` and `compleno.previous_site_ids` are
+     * not read. Passing `null` instead of a function reads them again.
+     *
+     * The function is asked more than once in a request, by the server-side check and by the embed,
+     * so it should answer from memory or a cache rather than query the database each time.
+     *
+     * @param  (Closure(Request): (string|array<mixed>|null))|null  $resolver
+     */
+    public function resolveSiteUsing(?Closure $resolver): void
+    {
+        $this->currentSite->resolveUsing($resolver);
     }
 
     public function for(Request $request): ConsentState
@@ -64,6 +88,18 @@ final class ComplenoManager
         return $this->for(Container::getInstance()->make(Request::class))->granted($category);
     }
 
+    /**
+     * The sources the application's Content-Security-Policy has to allow for Compleno, by
+     * directive. The package sets no header: the application adds these to its own policy. Both
+     * lists are empty without a usable Site-ID.
+     *
+     * @return array{'script-src': list<string>, 'connect-src': list<string>}
+     */
+    public function contentSecurityPolicy(): array
+    {
+        return $this->embed->contentSecurityPolicy();
+    }
+
     private function resolve(Request $request): ConsentState
     {
         $essential = $this->essentialCategories();
@@ -80,7 +116,7 @@ final class ComplenoManager
      */
     private function essentialCategories(): array
     {
-        $configured = $this->config->get('compleno.essential_categories', []);
+        $configured = Settings::get('compleno.essential_categories', []);
 
         if (! is_array($configured)) {
             return [];

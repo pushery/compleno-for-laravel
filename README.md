@@ -31,7 +31,7 @@ you can gate what runs on the server. It ships no database, models, or migration
 ## Requirements
 
 - PHP 8.4+ (tested on 8.4.27, 8.5.x and 8.6.x) with `ext-openssl`
-- Laravel 11, 12, or 13
+- Laravel 12 or 13; version 0.2.0 is the last one that installs on Laravel 11
 
 Tested on the floor of the declared PHP range, because a `>=` promise is only proven by
 running on the boundary, and on the minor versions above it. The patch named for the floor
@@ -62,12 +62,14 @@ The keys of the config file are:
 
 | Key | Purpose |
 | --- | --- |
-| `site_id` | Your property's public Site-ID (`COMPLENO_SITE_ID`). It identifies, never authorizes, and is not a secret. |
+| `site_id` | Your property's public Site-ID (`COMPLENO_SITE_ID`). It identifies, never authorizes, and is not a secret. An application with several sites names the site of each request instead, as [section 3](#3-gate-on-the-server) shows. |
 | `previous_site_ids` | The Site-IDs your property carried before a rotation, separated by commas (`COMPLENO_PREVIOUS_SITE_IDS`). A cookie signed under one of them still counts as this site's. Whitespace around each ID is ignored. |
-| `loader.base_url` | Where the central loader is served from (`COMPLENO_LOADER_BASE_URL`). Whitespace around it is ignored. |
-| `loader.version` | Leave it unset for `loader.js`, the stable URL that updates itself. To pin one build, set it to the hash in the build's file name, `loader.<hash>.js` (`COMPLENO_LOADER_VERSION`). Whitespace around the hash is ignored, and a value of whitespace alone pins nothing. A pinned build never updates itself. |
+| `loader.base_url` | Where the central loader is served from (`COMPLENO_LOADER_BASE_URL`). Whitespace around it is ignored. An empty value means the default, `https://cdn.compleno.com`; `/` loads the loader from the application's own host. |
+| `loader.version` | Leave it unset for `loader.js`, the stable URL that updates itself. To pin one build, set it to the hash in the build's file name, `loader.<hash>.js` (`COMPLENO_LOADER_VERSION`). Whitespace around the hash is ignored, and a value of whitespace alone pins nothing. A pinned build never updates itself. Beside a pinned version, every tracker written into the HTML has to be marked, as [section 3](#3-gate-on-the-server) shows, otherwise it can run before consent. |
 | `loader.integrity` | The Subresource Integrity hash of the pinned build, such as `sha384-…` (`COMPLENO_LOADER_INTEGRITY`). With a pin, the loader tag carries it with `crossorigin="anonymous"`; without one it has no effect. |
+| `loader.ingest_url` | Where the loader posts each consent decision (`COMPLENO_INGEST_URL`, default `https://ingest.compleno.com`), as the whole address or as the host alone. The package sends nothing there: the value serves only the Content-Security-Policy sources. An empty value means the default. |
 | `cookie.name` | The name the server reads the consent cookie under (`COMPLENO_COOKIE_NAME`, default `compleno_consent`, also when the variable is empty or holds only whitespace; whitespace around a name is ignored). The loader always writes `compleno_consent`, and this setting doesn't rename that cookie: change it only where something between the browser and the application renames the cookie, or the server reads no consent at all. |
+| `cookie.max_age_days` | How many days a decision counts on the server (`COMPLENO_CONSENT_MAX_AGE_DAYS`, default `180`). The banner does not read this value and asks again after 180 days at the latest, so a smaller one denies a visitor here whom nobody asks yet. It takes a whole number from 1, also with whitespace around it; any other value means `180`, and none turns the check off. |
 | `essential_categories` | Categories that are always granted (default `['essential']`). Keep the default: `essential` is the one category a Compleno property always grants, and the loader asks the visitor about every other, so one added here would be granted on the server to a visitor who refused it. |
 | `signature.required` | When true (`COMPLENO_SIGNATURE_REQUIRED`), an unsigned cookie no longer counts and only a verified signature does (fail-closed). |
 | `signature.public_keys` | P-384 public keys by `kid`, each the base64 of the key in its SPKI DER form, which is what the consent-capture server publishes at `/cmp/consent-key.pub`; `COMPLENO_SIGNATURE_PUBLIC_KEY` sets the `default` one, and `COMPLENO_SIGNATURE_KEY_ID` files the same key under its key id too. Server-side gating needs at least the consent-capture server's key, because a signed cookie is read only when it verifies. |
@@ -98,7 +100,7 @@ until the visitor consents; `security_storage` is the one exception and starts
 `granted`, because it is what keeps a session and a CSRF token working and it carries
 no tracking of its own. The same inline script sets Microsoft UET's `ad_storage` to
 `denied`, so a UET tag also starts without ad storage, even when the loader can't run.
-If no Site-ID is configured, it renders nothing tracking-related
+For a request without a Site-ID, it renders nothing tracking-related
 (fail-closed). Pass a CSP nonce when you use one:
 
 ```blade
@@ -132,6 +134,14 @@ The cookie is also `SameSite=Lax`. A link from another site brings it along, but
 form that another site posts to yours does not, so a payment provider that sends the
 visitor back with a POST arrives with no consent. Gate the page that request
 redirects to, not the endpoint that receives the POST.
+
+A decision counts on the server for `compleno.cookie.max_age_days` days, 180 by default.
+An older one counts as none, signed or not, and so does one dated more than 24 hours ahead:
+the request reads as having decided nothing, and only the essential categories are granted.
+The setting does not reach the banner, which asks again once the browser has dropped the
+cookie: after 180 days, or after seven days without a visit in Safari. With a smaller value
+the server denies a visitor from that day on, and nobody asks them until then. A larger value
+gains nothing.
 
 ### 3. Gate on the server
 
@@ -273,6 +283,18 @@ the tags it manages on that page at once, and it does not reload the page after 
 visitor agrees. Leave to the loader what has to start the moment a visitor agrees,
 and gate on the server what can wait for the next page.
 
+**Mark what the loader starts.** A script marked with its category does not run until
+the visitor has granted that category, and the loader then starts it on the same page:
+
+```html
+<script type="text/plain" data-compleno-category="statistics"
+        data-compleno-src="https://analytics.example.com/tag.js"></script>
+```
+
+An inline script carries the same `type` and category, with its code between the tags
+and no `data-compleno-src`. An `<iframe>` or an `<img>` takes the category and
+`data-compleno-src` in place of its `src`.
+
 **Keep gated pages out of shared caches.** A page with a `@consent` block, or a
 route behind `consent:`, answers each visitor according to their own decision. A
 cache that stores it by URL alone can serve a visitor who refused the markup that
@@ -312,40 +334,46 @@ Livewire follows it by sending the visitor to `gate.redirect_to`. A `@consent` b
 the cookie of each update.
 
 **Several sites in one application.** An application that serves several Compleno
-properties, one per shop or tenant, sets `compleno.site_id` for each request before
-anything reads consent. The embed renders that Site-ID, the server compares it with
-the site a cookie names, and a cookie that names another site grants nothing. A
-middleware at the front of the `web` group does it, in its `handle()` method before
-it passes the request on:
+properties, one per shop or tenant, names the site of each request with
+`Compleno::resolveSiteUsing()`, in the `boot()` method of a service provider:
 
 ```php
-config(['compleno.site_id' => match ($request->getHost()) {
+use Compleno\Facades\Compleno;
+use Illuminate\Http\Request;
+
+Compleno::resolveSiteUsing(fn (Request $request): ?string => match ($request->getHost()) {
     'shop-a.example' => 'site-id-of-shop-a',
     'shop-b.example' => 'site-id-of-shop-b',
-    default => config('compleno.site_id'),
-}]);
+    default => null,
+});
 ```
 
-It goes ahead of the rest of the group, in `bootstrap/app.php`:
+The function answers on every route, in the `web` group or not. The embed renders the
+Site-ID it returns, and a cookie that names a site counts only if it names that one, so
+a cookie of another site grants nothing. Where the function returns `null`, `@compleno`
+renders nothing and no cookie that names a site counts. While a function is set,
+`compleno.site_id` and `compleno.previous_site_ids` are not read. It is asked more than
+once in a request, so let it answer from memory or a cache rather than query the
+database each time.
 
-```php
-->withMiddleware(function (Middleware $middleware): void {
-    $middleware->web(prepend: [\App\Http\Middleware\UseTheSiteOfThisHost::class]);
-})
-```
+The package reads a request's consent once and keeps that answer for the rest of the
+request, so the function has to know the site by that first read. Where it takes the
+site from something a middleware sets, such as the current tenant, that middleware has
+to run before anything reads consent, a `consent:` gate included.
 
-The package reads a request's consent once and keeps that answer for the rest of
-the request. A Site-ID set later, in a controller or in a middleware that runs after
-the first read, changes the embed but not what `Compleno::granted()` says.
+An application can also set `compleno.site_id` for each request in a middleware, but
+that reaches only the routes that run it. Every other route keeps the configured
+value, and without `COMPLENO_SITE_ID` no cookie that names a site counts there.
 
 **Rotating the Site-ID.** A rotation in Compleno gives the property a new Site-ID and
 asks no visitor again, so every cookie the consent-capture server signed before it
 still names the old one. Set the new ID in `COMPLENO_SITE_ID` and the old one in
 `COMPLENO_PREVIOUS_SITE_IDS`. Without that, those cookies grant nothing here until
 each visitor chooses again, which can take as long as the cookie lives. After a
-second rotation the variable lists both earlier IDs, separated by commas, and an
-application with several sites sets `compleno.previous_site_ids` beside
-`compleno.site_id` in the same middleware. A cookie that names any other site still
+second rotation the variable lists both earlier IDs, separated by commas. With several
+sites, the function behind `resolveSiteUsing()` returns them instead, as a list with
+the current Site-ID first and the earlier ones after it, such as
+`['new-id-of-shop-a', 'old-id-of-shop-a']`. A cookie that names any other site still
 grants nothing.
 
 Consent is **not** a security boundary — it gates non-essential behavior and
@@ -355,11 +383,39 @@ never replaces authentication or authorization.
 
 If you run a strict CSP, the loader needs two directives. It loads as a script from
 the loader host, fetches its configuration from the same host, and posts each
-consent decision to the ingestion host:
+consent decision to the ingestion host. `Compleno::contentSecurityPolicy()` returns
+the sources for both, so your policy copies none of them by hand:
+
+```php
+use Compleno\Facades\Compleno;
+
+$sources = Compleno::contentSecurityPolicy();
+// [
+//     'script-src' => ['https://cdn.compleno.com', "'sha256-…'"],
+//     'connect-src' => ['https://cdn.compleno.com', 'https://ingest.compleno.com'],
+// ]
+
+// Your own sources first, the ones for Compleno after them.
+$scripts = implode(' ', ["'self'", ...$sources['script-src']]);
+$connections = implode(' ', ["'self'", ...$sources['connect-src']]);
+
+$policy = "script-src {$scripts}; connect-src {$connections}";
+```
+
+The hosts follow `loader.base_url` and `loader.ingest_url`, and a loader served by
+your own application appears as `'self'`. The hash is computed from the stub that
+`@compleno` renders, so it stays right across releases. A browser ignores
+`'unsafe-inline'` once `script-src` names a hash, so a policy that still relies on it
+needs a nonce or a hash for its own inline scripts first. The package sets no header,
+and without a Site-ID both lists are empty. The method does not know your
+property's services: where one has cookies that your own server deletes,
+`connect-src` also needs `'self'`.
+
+To write the policy by hand, these are the two directives:
 
 ```text
 script-src  https://cdn.compleno.com ;
-connect-src https://cdn.compleno.com https://<ingestion host> ;
+connect-src https://cdn.compleno.com https://ingest.compleno.com ;
 ```
 
 Take the exact hosts from your property's Install screen. The loader host is the
@@ -436,7 +492,8 @@ each has its own verification path:
 | `v1.<payload>.<signature>` | the raw JSON payload | the payload's `kid`, or `default` without one |
 | `<payload>.<signature>` | the base64url payload **segment** | the payload's `kid` (required) |
 
-The first is what the consent-capture server issues today. Its key goes into
+The first is what the consent-capture server issues today. It names the site in every
+token it signs, so a `v1.` token without a `site_id` counts as none. Its key goes into
 `COMPLENO_SIGNATURE_PUBLIC_KEY`, which fills `default`, and where the server names
 a key id, `COMPLENO_SIGNATURE_KEY_ID` files the key under that id too.
 
@@ -492,12 +549,16 @@ order, and `@complenoNoscript` one for the start of the `<body>`:
 
 ```html
 <script>…gtag('consent','default',{…denied…})…uetq.push('consent','default',{…denied…})</script>
-<script src="<loader url>" data-compleno-site="<site id>"></script>
+<script src="<loader base>/loader.js?site=<site id>" data-compleno-site="<site id>"></script>
 
 <noscript>…localized fallback message…</noscript>
 ```
 
-Four properties are load-bearing rather than stylistic:
+An application that writes the loader tag itself needs `COMPLENO_SITE_ID` or
+`Compleno::resolveSiteUsing()` as well: without one, the server counts no consent
+cookie that names a site.
+
+Five properties are load-bearing rather than stylistic:
 
 - **Order.** The Consent-Mode defaults must be `denied` *before* any tag can
   load, so the stub is emitted first. Swapping the two is a compliance defect,
@@ -511,8 +572,15 @@ Four properties are load-bearing rather than stylistic:
   script in the `<head>`.
 - **`data-compleno-site`.** The loader locates its own tag by this attribute and
   reads the site id from it, then resolves the configuration bundle from it. A
-  different attribute name — or the id passed as a query parameter — means the
+  different attribute name, or the id passed as a query parameter alone, means the
   loader never starts.
+- **`?site=`.** The loader that updates itself is requested as
+  `loader.js?site=<site id>`, with the id URL-encoded. At that address Compleno
+  serves the loader together with the property's configuration, so a known tracker
+  written into the HTML does not run before consent. The browser may still request
+  the tracker's file. A server that doesn't know the parameter serves the loader as
+  before, and the loader fetches the configuration itself. A pinned build,
+  `loader.<hash>.js`, is requested without it, because its content never changes.
 - **The nonce goes on the tag, not only in the CSP header.** The loader reads its
   own `nonce` property and copies it onto the scripts and styles it activates, so
   they pass a strict, nonce-based policy. Browsers hide the nonce *attribute*
@@ -543,13 +611,42 @@ Use `withUnencryptedCookie()`, not `withCookie()`. Laravel's test client encrypt
 every cookie given to `withCookie()`, and since the package keeps the consent cookie
 out of `EncryptCookies`, nothing decrypts it again. The request reads as having no
 decision, and the route answers 403. A payload without `material_hash` or `ts`
-reads the same way. If you renamed the cookie in `compleno.cookie.name`, send it
-under that name.
+reads the same way, and so does one whose `ts` lies further back than
+`cookie.max_age_days`, so send the current time, as the example does. A payload that
+names a `site_id` counts only where the request has that Site-ID. If you renamed the
+cookie in `compleno.cookie.name`, send it under that name.
 
 With `COMPLENO_SIGNATURE_REQUIRED` on, an unsigned cookie doesn't count in a test
 either. Turn the setting off for the test run, in `phpunit.xml` with
 `<env name="COMPLENO_SIGNATURE_REQUIRED" value="false"/>`, or in a single test with
 `config(['compleno.signature.required' => false])`.
+
+To keep verification on instead, let `Compleno\Testing\SignedConsent` sign the cookie:
+
+```php
+use Compleno\Testing\SignedConsent;
+
+config([
+    'compleno.signature.required' => true,
+    'compleno.site_id' => 'site-id-of-the-test',
+]);
+
+$this->get('/reports')->assertForbidden();
+
+$this->withUnencryptedCookie('compleno_consent', SignedConsent::token('site-id-of-the-test', [
+    'statistics' => true,
+]))->get('/reports')->assertOk();
+```
+
+`SignedConsent::token()` returns the cookie value in the form Compleno issues, and adds
+the matching public key to `compleno.signature.public_keys`, under `default` or under
+the `keyId` you pass. The other entries stay, and so do `signature.required` and the
+Site-ID. Pass the Site-ID the application has for the request, each category with whether
+the visitor allowed it, and `decidedAt` where the decision is not from now. The token says
+refused where no category but `essential` is allowed, unless you pass `refused`: `false`
+stands for a saved selection with every category off, which is a decision and no refusal.
+The signing key is made for the test process and is none of Compleno's, so use the class
+in tests only.
 
 Mocking the facade is no shortcut here: `Compleno::shouldReceive()` throws, because
 the class behind the facade is final and Mockery can't replace the methods of a final

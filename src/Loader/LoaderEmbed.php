@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace Compleno\Loader;
 
-use Illuminate\Contracts\Config\Repository as Config;
+use Compleno\Support\CurrentSite;
+use Compleno\Support\Settings;
 use Illuminate\Contracts\Translation\Translator;
 
 /**
@@ -12,7 +13,7 @@ use Illuminate\Contracts\Translation\Translator;
  * and Microsoft UET (every signal denied before any tag can load) followed by the
  * central Compleno loader script, carrying only the public Site-ID (never a
  * secret). Fail-closed —
- * without a configured Site-ID it renders nothing tracking-related.
+ * for a request without a Site-ID it renders nothing tracking-related.
  *
  * The embed belongs in the <head> and holds only what a <head> may hold. The
  * localized <noscript> message is rendered apart, by renderNoscript() for the
@@ -51,9 +52,22 @@ final readonly class LoaderEmbed
         'ad_storage' => 'denied',
     ];
 
+    /**
+     * The loader's address when the configured base is empty, blank or not text. It is the
+     * address `config/compleno.php` ships, and a test holds the two equal.
+     */
+    private const string DEFAULT_LOADER_BASE_URL = 'https://cdn.compleno.com';
+
+    /**
+     * Where Compleno accepts consent decisions, named in the policy when the configured address is
+     * empty, blank or not text. It is the address `config/compleno.php` ships, and a test holds the
+     * two equal.
+     */
+    private const string DEFAULT_INGEST_URL = 'https://ingest.compleno.com';
+
     public function __construct(
-        private Config $config,
         private Translator $translator,
+        private CurrentSite $currentSite,
     ) {}
 
     /**
@@ -88,28 +102,46 @@ final readonly class LoaderEmbed
         return '<noscript>'.$this->escape($this->noscriptMessage()).'</noscript>';
     }
 
+    /**
+     * The sources a Content-Security-Policy has to allow for the embed and the loader, by
+     * directive. The hash admits the inline stub under a policy that passes no nonce. Without a
+     * usable Site-ID both lists are empty, because the embed renders nothing then.
+     *
+     * @return array{'script-src': list<string>, 'connect-src': list<string>}
+     */
+    public function contentSecurityPolicy(): array
+    {
+        if ($this->siteId() === null) {
+            return ['script-src' => [], 'connect-src' => []];
+        }
+
+        $loader = $this->policySource($this->loaderSource($this->loaderPin()));
+        $stubHash = "'sha256-".base64_encode(hash('sha256', $this->consentModeScript(), true))."'";
+
+        return [
+            'script-src' => [$loader, $stubHash],
+            'connect-src' => array_values(array_unique([$loader, $this->policySource($this->ingestAddress())])),
+        ];
+    }
+
+    /**
+     * The Site-ID the embed carries: the current one of this request, or null where it has none.
+     */
     private function siteId(): ?string
     {
-        $siteId = $this->config->get('compleno.site_id');
-
-        if (! is_string($siteId)) {
-            return null;
-        }
-
-        $siteId = trim($siteId);
-
-        // The site id has to be valid UTF-8, not merely non-empty. Escaping replaces an
-        // undecodable byte with U+FFFD, so the embed would carry an id that is not the
-        // configured one, and the loader could not resolve it. The package emits nothing
-        // tracking-related without a usable site id, so the value is refused here.
-        if ($siteId === '' || ! mb_check_encoding($siteId, 'UTF-8')) {
-            return null;
-        }
-
-        return $siteId;
+        return $this->currentSite->ids()[0] ?? null;
     }
 
     private function consentModeStub(string $nonceAttribute): string
+    {
+        return '<script'.$nonceAttribute.'>'.$this->consentModeScript().'</script>';
+    }
+
+    /**
+     * The text between the tags of the inline stub. The embed prints it and the policy hashes it,
+     * so the hash follows every change to the stub.
+     */
+    private function consentModeScript(): string
     {
         $defaults = json_encode(
             [...self::CONSENT_DEFAULTS, 'wait_for_update' => 500],
@@ -118,10 +150,10 @@ final readonly class LoaderEmbed
 
         $uetDefaults = json_encode(self::UET_DEFAULTS, JSON_THROW_ON_ERROR);
 
-        return '<script'.$nonceAttribute.'>window.dataLayer=window.dataLayer||[];'
+        return 'window.dataLayer=window.dataLayer||[];'
             .'function gtag(){dataLayer.push(arguments);}'
             ."gtag('consent','default',".$defaults.');'
-            ."window.uetq=window.uetq||[];window.uetq.push('consent','default',".$uetDefaults.');</script>';
+            ."window.uetq=window.uetq||[];window.uetq.push('consent','default',".$uetDefaults.');';
     }
 
     /**
@@ -129,12 +161,21 @@ final readonly class LoaderEmbed
      * head, before the tags that follow it, and can hold back the ones the visitor has not
      * consented to. An async script runs whenever it has loaded, which is after an inline tag that
      * follows it and often after another script.
+     *
+     * The loader that updates itself is asked for with `?site=`, so the property's configuration
+     * comes with it and a known tracker written into the page does not run before consent.
      */
     private function loaderScript(string $siteId, string $nonceAttribute): string
     {
         $pin = $this->loaderPin();
+        $source = $this->loaderSource($pin);
 
-        return '<script src="'.$this->escape($this->loaderSource($pin)).'"'
+        // A pinned build keeps its address: its content never changes, and its hash depends on that.
+        if ($pin === null) {
+            $source .= '?site='.rawurlencode($siteId);
+        }
+
+        return '<script src="'.$this->escape($source).'"'
             .' data-compleno-site="'.$this->escape($siteId).'"'
             .$this->integrityAttributes($pin).$nonceAttribute.'></script>';
     }
@@ -149,22 +190,63 @@ final readonly class LoaderEmbed
      */
     private function loaderPin(): ?string
     {
-        $version = $this->config->get('compleno.loader.version');
+        $version = Settings::get('compleno.loader.version');
         $version = is_string($version) ? trim($version) : '';
 
         return $version !== '' ? $version : null;
     }
 
     /**
-     * The whitespace around the base is taken off before its trailing slash, or a space after that
-     * slash would land in the middle of the path.
+     * The whitespace around the base is taken off first, and an empty base after that, or a base of
+     * nothing but whitespace, or one that is not text, means the default address. Only then is the
+     * trailing slash taken off, so `/` stays the application's own host and yields `/loader.js`, and
+     * a space after that slash would not land in the middle of the path.
      */
     private function loaderSource(?string $pin): string
     {
-        $base = $this->config->get('compleno.loader.base_url');
-        $base = is_string($base) ? rtrim(trim($base), '/') : '';
+        $base = Settings::get('compleno.loader.base_url');
+        $base = is_string($base) ? trim($base) : '';
 
-        return $base.'/loader'.($pin === null ? '' : '.'.$pin).'.js';
+        if ($base === '') {
+            $base = self::DEFAULT_LOADER_BASE_URL;
+        }
+
+        return rtrim($base, '/').'/loader'.($pin === null ? '' : '.'.$pin).'.js';
+    }
+
+    /**
+     * The configured address of the decisions. A value without a scheme is a host, as in
+     * `ingest.example.com`, so it gets the `//` that keeps it from being read as a path. A value
+     * that starts with a slash stays as it is.
+     */
+    private function ingestAddress(): string
+    {
+        $address = Settings::get('compleno.loader.ingest_url');
+        $address = is_string($address) ? trim($address) : '';
+
+        if ($address === '') {
+            return self::DEFAULT_INGEST_URL;
+        }
+
+        return str_starts_with($address, '/') || str_contains($address, '://') ? $address : '//'.$address;
+    }
+
+    /**
+     * The policy source that admits an address: its scheme, host and port. An address that names
+     * no host is on the application's own host, which a policy calls 'self'.
+     */
+    private function policySource(string $address): string
+    {
+        $parts = parse_url($address);
+
+        if (! isset($parts['host'])) {
+            return "'self'";
+        }
+
+        $scheme = isset($parts['scheme']) ? $parts['scheme'].'://' : '';
+        $port = isset($parts['port']) ? ':'.$parts['port'] : '';
+
+        return $scheme.$parts['host'].$port;
     }
 
     /**
@@ -175,7 +257,7 @@ final readonly class LoaderEmbed
      */
     private function integrityAttributes(?string $pin): string
     {
-        $integrity = $this->config->get('compleno.loader.integrity');
+        $integrity = Settings::get('compleno.loader.integrity');
 
         if ($pin === null || ! is_string($integrity) || $integrity === '') {
             return '';

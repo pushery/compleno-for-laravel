@@ -10,6 +10,7 @@ use Compleno\Loader\LoaderEmbed;
 use Compleno\Signature\P384Verifier;
 use Compleno\Signature\SignatureVerifier;
 use Compleno\Support\ConsentCookieName;
+use Compleno\Support\CurrentSite;
 use Compleno\Support\LanguageFallbackLoader;
 use Compleno\Support\SignatureConfiguration;
 use Illuminate\Container\Container;
@@ -50,10 +51,15 @@ final class ComplenoServiceProvider extends ServiceProvider
 
         $this->app->singleton(SignatureVerifier::class, P384Verifier::class);
 
-        // Scoped, not a singleton: the manager keeps the consent of the request it read and the
-        // configuration it was built with. A long-running worker forgets scoped instances between two
-        // requests or jobs, Octane after each request and queue:work between two jobs, so the next
-        // one reads its own cookie under its own configuration.
+        // A singleton: an application names the function behind resolveSiteUsing() once, in boot(),
+        // and it has to outlive the scoped instances below. It holds nothing of a request.
+        $this->app->singleton(CurrentSite::class);
+
+        // Scoped, not a singleton: the manager keeps the consent of the request it read. A
+        // long-running worker forgets scoped instances between two requests or jobs, Octane after
+        // each request and queue:work between two jobs, so the next one reads its own cookie. The
+        // manager, the cookie parser and the loader tag read the configuration when they are called:
+        // see Support\Settings.
         $this->app->scoped(ComplenoManager::class);
 
         // A regional locale reads this package's catalog of its language, `pt-BR` from `pt`, in this package's

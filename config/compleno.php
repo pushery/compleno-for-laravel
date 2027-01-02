@@ -13,6 +13,11 @@ return [
     |
     | The property's public identifier. It identifies, never authorizes, and is
     | never a secret — it is emitted into the page by the @compleno directive.
+    | A consent cookie that names a site counts only while it names this one.
+    |
+    | An application with several properties names the Site-ID of each request
+    | with Compleno::resolveSiteUsing() instead. While it does, this key and
+    | the next one are not read.
     |
     */
 
@@ -38,13 +43,21 @@ return [
     | Loader (Read-Plane)
     |--------------------------------------------------------------------------
     |
-    | The central vanilla loader is served from Compleno's CDN. The @compleno
-    | directive emits the Consent Mode defaults and then the loader, and both
-    | belong at the top of the <head>. Leave "version" null for "loader.js", the
+    | The central vanilla loader is served from Compleno's CDN. An empty "base_url"
+    | means that default, and "/" loads the loader from the application's own host.
+    | The @compleno directive emits the Consent Mode defaults and then the loader,
+    | and both belong at the top of the <head>. Leave "version" null for "loader.js", the
     | stable URL that updates itself. To pin one build, set "version" to the hash
     | in its file name, "loader.<hash>.js", and "integrity" to its Subresource
     | Integrity hash, such as "sha384-...". A pinned build never updates itself,
-    | and "integrity" has no effect without a pin.
+    | and "integrity" has no effect without a pin. Beside a pinned version, every
+    | tracker must be marked in the HTML, or it can run before consent.
+    |
+    | "ingest_url" is where the loader posts each consent decision, as the whole
+    | address Compleno accepts decisions at or as the host alone. The package
+    | sends nothing there itself, and the loader reads the address from the
+    | property's configuration: this value serves only the sources that
+    | Compleno::contentSecurityPolicy() names. An empty value means the default.
     |
     */
 
@@ -52,6 +65,7 @@ return [
         'base_url' => env('COMPLENO_LOADER_BASE_URL', 'https://cdn.compleno.com'),
         'version' => env('COMPLENO_LOADER_VERSION'),
         'integrity' => env('COMPLENO_LOADER_INTEGRITY'),
+        'ingest_url' => env('COMPLENO_INGEST_URL', 'https://ingest.compleno.com'),
     ],
 
     /*
@@ -68,10 +82,18 @@ return [
     | change it only where something between the browser and the application
     | renames the cookie; otherwise the server reads no consent at all.
     |
+    | "max_age_days" is how long a decision counts on the server, 180 days by
+    | default. An older one counts as none, and so does one dated more than 24
+    | hours ahead. The banner does not read this value and asks again after 180
+    | days at the latest, so a smaller one denies visitors whom nobody asks yet.
+    | It takes a whole number from 1; any other value means 180, and none turns
+    | the check off.
+    |
     */
 
     'cookie' => [
         'name' => env('COMPLENO_COOKIE_NAME', 'compleno_consent'),
+        'max_age_days' => env('COMPLENO_CONSENT_MAX_AGE_DAYS', 180),
     ],
 
     /*

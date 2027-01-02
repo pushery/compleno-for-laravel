@@ -121,9 +121,7 @@ final readonly class ConsentState
     /**
      * When the decision was made, in UTC.
      *
-     * The zone is named rather than left to Carbon. Without one, Carbon 2 answers in the default
-     * time zone, which Laravel sets from `app.timezone`, and Carbon 3 answers in UTC. This package
-     * supports both majors, and the instant and its `toArray()` string are the same on either.
+     * The zone is named, so the answer is UTC whatever the default time zone is.
      */
     public function decidedAt(): ?CarbonImmutable
     {
